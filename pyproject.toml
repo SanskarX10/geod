@@ -24,6 +24,10 @@ classifiers = [
 
 [project.scripts]
 geod = "geod.cli:main"
+geod-render = "render:main"
+
+[tool.setuptools]
+py-modules = ["render"]
 
 [tool.setuptools.packages.find]
 include = ["geod*"]

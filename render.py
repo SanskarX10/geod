@@ -60,7 +60,13 @@ def _run_geod_cli(project_dir: Path, *args: str) -> tuple[int, str, str]:
     return proc.returncode, proc.stdout.strip(), proc.stderr.strip()
 
 
-def _collect_data(project_dir: Path, bundle_dir: Path | None, run_id: str) -> dict:
+def _collect_data(
+    project_dir: Path,
+    bundle_dir: Path | None,
+    run_id: str,
+    custom_f: str | None = None,
+    custom_params: dict | None = None,
+) -> dict:
     sys.path.insert(0, str(project_dir))
     milestones = {"m1_light": False, "m2_matter": False, "m3_census": False, "m4_delivery": False, "strong": False}
 
@@ -173,6 +179,42 @@ def _collect_data(project_dir: Path, bundle_dir: Path | None, run_id: str) -> di
             ("Hayward (l=0.6)", "1 - 2*M*r**2/(r**3 + 2*M*l**2)", {"M": 1.0, "l": 0.6}),
             ("Bardeen (g=0.3, unlisted)", "1 - 2*M*r**2/(r**2 + g**2)**(3/2)", {"M": 1.0, "g": 0.3}),
         ]
+        if custom_f and custom_params is not None:
+            cm = geod_metric.Metric(custom_f, custom_params)
+            c_rh = float(cm.horizon())
+            c_ph = geod_orbits.photon_orbits(cm)[0]
+            c_isco, c_mb = (None, None)
+            if milestones["m2_matter"] and geod_matter is not None:
+                try:
+                    c_isco, c_mb = geod_matter.isco_radii(cm)
+                except Exception:
+                    pass
+            # Sample exact 3D geodesic radial factor g(r) = f(r) - 1 - 0.5*r*f'(r) on 256 points
+            accel_samples = []
+            for k in range(256):
+                u = k / 255.0
+                r_val = c_rh * 1.002 + (u ** 2.6) * (48.0 - c_rh * 1.002)
+                fv = float(cm.f(r_val))
+                dfv = float(cm.df(r_val))
+                accel_samples.append(round(fv - 1.0 - 0.5 * r_val * dfv, 7))
+            data["families"]["custom"] = {
+                "label": "Custom metric",
+                "param": "custom",
+                "expr": custom_f,
+                "params": custom_params,
+                "accel_table": accel_samples,
+                "slices": [{
+                    "p": 0.0,
+                    "r_h": c_rh,
+                    "r_ph": float(c_ph["r"]),
+                    "b_crit": float(c_ph["b"]),
+                    "isco": float(c_isco) if c_isco is not None else None,
+                    "mb": float(c_mb) if c_mb is not None else None,
+                    "alpha_table": [],
+                }],
+            }
+            spotlights.insert(0, (f"Custom ({json.dumps(custom_params)})", custom_f, custom_params))
+
         for name, expr, params in spotlights:
             s = _eval_slice(expr, params, 0.0)
             strong_info = None
@@ -473,6 +515,7 @@ table.ledger th{color:var(--muted);font:11px var(--mono);text-transform:uppercas
     <div class="heading">
       <h2>Ultra 3D WebGL Geodesic Ray-Traced Black Hole</h2>
       <div class="switch" role="group" aria-label="Metric family">
+        <button id="fam-custom" aria-pressed="false" type="button" style="display:none">Custom f(r)</button>
         <button id="fam-rn" aria-pressed="true" type="button">Reissner–Nordström ($Q$)</button>
         <button id="fam-hayward" aria-pressed="false" type="button">Hayward ($l$)</button>
       </div>
@@ -645,9 +688,10 @@ function hideTip() { tip.style.opacity = "0"; }
     const vsSrc = `attribute vec2 aPos; void main(){ gl_Position = vec4(aPos, 0.0, 1.0); }`;
     const fsSrc = `
       precision highp float;
+      uniform sampler2D uAccelTex;
       uniform vec2 uRes;
       uniform float uTime, uParam, uRh, uRph, uBc, uIsco, uElev, uAzim, uDist;
-      uniform int uFamily; // 0 = Reissner-Nordstrom (Q), 1 = Hayward (l)
+      uniform int uFamily; // 0 = RN (Q), 1 = Hayward (l), 2 = Custom f(r) via uAccelTex
 
       float hash31(vec3 p){
         p = fract(p * vec3(443.897, 441.423, 437.195));
@@ -687,11 +731,18 @@ function hideTip() { tip.style.opacity = "0"; }
           // Reissner-Nordstrom: f = 1 - 2/r + Q^2/r^2 => f - 1 - 0.5*r*f' = -3/r + 2*Q^2/r^2
           float q2 = uParam * uParam;
           return pos * (h2 * invR5 * (-3.0 + 2.0 * q2 / r));
-        } else {
+        } else if(uFamily == 1){
           // Hayward: f = 1 - 2*r^2/(r^3 + 2*l^2) => f - 1 - 0.5*r*f' = -3*r^5 / (r^3 + 2*l^2)^2
           float r3 = r2 * r;
           float denom = r3 + 2.0 * uParam * uParam;
           return pos * (h2 * (-3.0 * r) / (denom * denom));
+        } else {
+          // Arbitrary user metric f(r): decode g(r) = f(r) - 1 - 0.5*r*f'(r) from uAccelTex in [-8, 8]
+          float frac = clamp((r - uRh * 1.002) / max(1.0, 48.0 - uRh * 1.002), 0.0, 1.0);
+          float u = pow(frac, 1.0 / 2.6);
+          vec4 tx = texture2D(uAccelTex, vec2(u, 0.5));
+          float gVal = ((tx.r + tx.g / 255.0) * 16.0) - 8.0;
+          return pos * (h2 * gVal / (r2 * r2));
         }
       }
 
@@ -903,7 +954,23 @@ function hideTip() { tip.style.opacity = "0"; }
       const locPos = gl.getAttribLocation(program, "aPos");
       gl.enableVertexAttribArray(locPos);
       gl.vertexAttribPointer(locPos, 2, gl.FLOAT, false, 0, 0);
-      ["uRes","uTime","uParam","uRh","uRph","uBc","uIsco","uElev","uAzim","uDist","uFamily"].forEach(n => locs[n] = gl.getUniformLocation(program, n));
+      ["uAccelTex","uRes","uTime","uParam","uRh","uRph","uBc","uIsco","uElev","uAzim","uDist","uFamily"].forEach(n => locs[n] = gl.getUniformLocation(program, n));
+      const accelTex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, accelTex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      const aBytes = new Uint8Array(256 * 4);
+      const cSamples = D.families.custom?.accel_table || [];
+      for (let i = 0; i < 256; i++) {
+        const g = i < cSamples.length ? cSamples[i] : 0.0;
+        const norm = Math.max(0, Math.min(1, (g + 8.0) / 16.0));
+        const hi = Math.floor(norm * 255.0);
+        const lo = Math.floor((norm * 255.0 - hi) * 255.0);
+        aBytes[i*4] = hi; aBytes[i*4+1] = lo; aBytes[i*4+2] = 0; aBytes[i*4+3] = 255;
+      }
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, aBytes);
     } catch (err) {
       console.error("WebGL shader error:", err);
       program = null;
@@ -982,7 +1049,8 @@ function hideTip() { tip.style.opacity = "0"; }
       gl.uniform1f(locs.uElev, camElev);
       gl.uniform1f(locs.uAzim, camAzim);
       gl.uniform1f(locs.uDist, camDist);
-      gl.uniform1i(locs.uFamily, famKey === "rn" ? 0 : 1);
+      gl.uniform1i(locs.uAccelTex, 0);
+      gl.uniform1i(locs.uFamily, famKey === "rn" ? 0 : (famKey === "hayward" ? 1 : 2));
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
     requestAnimationFrame(animateBH);
@@ -990,19 +1058,21 @@ function hideTip() { tip.style.opacity = "0"; }
 
   function setFamily(key) {
     famKey = key;
-    $("fam-rn").setAttribute("aria-pressed", String(key === "rn"));
-    $("fam-hayward").setAttribute("aria-pressed", String(key === "hayward"));
+    if (D.families.custom) $("fam-custom").style.display = "";
+    ["custom", "rn", "hayward"].forEach(k => { const b = $(`fam-${k}`); if (b) b.setAttribute("aria-pressed", String(k === key)); });
     const fam = D.families[key];
     const maxP = fam.slices[fam.slices.length - 1].p;
     const sl = $("bh-slider");
     sl.min = 0; sl.max = maxP; sl.value = 0;
-    $("bh-param-label").textContent = key === "rn" ? "Charge Q" : "Regularization scale l";
+    sl.disabled = (maxP === 0);
+    $("bh-param-label").textContent = key === "rn" ? "Charge Q" : (key === "hayward" ? "Regularization scale l" : "Custom metric");
     $("bh-min").textContent = "0.00";
     $("bh-max").textContent = maxP.toFixed(2);
     $("bh-expr").textContent = "f(r) = " + fam.expr;
     updateSlice(0);
   }
 
+  $("fam-custom").onclick = () => setFamily("custom");
   $("fam-rn").onclick = () => setFamily("rn");
   $("fam-hayward").onclick = () => setFamily("hayward");
   $("bh-slider").oninput = e => updateSlice(Number(e.target.value));
@@ -1015,7 +1085,7 @@ function hideTip() { tip.style.opacity = "0"; }
     else if (wrap.requestFullscreen) wrap.requestFullscreen();
   };
 
-  setFamily("rn");
+  setFamily(D.families.custom ? "custom" : "rn");
   requestAnimationFrame(animateBH);
 })();
 
@@ -1407,22 +1477,35 @@ function hideTip() { tip.style.opacity = "0"; }
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Render Ply geod outputs into a WebGL + interactive HTML observatory.")
+    parser = argparse.ArgumentParser(description="Render Ply geod outputs into a 3D WebGL + interactive HTML observatory.")
     parser.add_argument("--project", type=Path, default=Path(__file__).resolve().parent, help="Path to geod project directory")
     parser.add_argument("--bundle", type=Path, default=None, help="Optional existing bundle/ directory")
+    parser.add_argument("--f", dest="custom_f", type=str, default=None, help="Optional custom metric f(r) expression to ray-trace")
+    parser.add_argument("--params", dest="custom_params", type=str, default=None, help="JSON parameters for --f, e.g. '{\"M\":1,\"g\":0.3}'")
     parser.add_argument("--out", type=Path, default=Path(__file__).resolve().parent / "docs" / "observatory.html", help="Output HTML path")
     parser.add_argument("--run-id", type=str, default=None, help="Optional explicit Ply run id")
+    parser.add_argument("--open", action="store_true", help="Open the rendered observatory in the default browser")
     args = parser.parse_args()
 
     project_dir = args.project.resolve()
     run_id = _detect_run_id(project_dir, args.run_id)
-    data = _collect_data(project_dir, args.bundle.resolve() if args.bundle else None, run_id)
+    c_params = json.loads(args.custom_params) if args.custom_params else ({} if args.custom_f else None)
+    data = _collect_data(
+        project_dir,
+        args.bundle.resolve() if args.bundle else None,
+        run_id,
+        custom_f=args.custom_f,
+        custom_params=c_params,
+    )
 
     payload = json.dumps(data, separators=(",", ":")).replace("</", "<\\/")
     html = HTML_TEMPLATE.replace("__GEOD_JSON__", payload)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(html, encoding="utf-8")
     print(f"Wrote {args.out} ({len(html):,} bytes) · run_id={run_id} · bundle_hash={data['meta']['bundle_hash']}")
+    if args.open:
+        import webbrowser
+        webbrowser.open(args.out.resolve().as_uri())
 
 
 if __name__ == "__main__":

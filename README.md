@@ -58,8 +58,9 @@ python3 -m geod census --cases cases.json --out results/
 python3 -m geod bundle --results results/ --out bundle/
 python3 -m geod verify bundle/ --recompute S-01
 
-# Regenerate the interactive WebGL observatory HTML
-python3 render.py --project . --out docs/observatory.html
+# Regenerate the interactive WebGL observatory HTML (or pass any custom metric f(r)!)
+geod-render --out docs/observatory.html --open
+geod-render --f "1 - 2*M*r**2/(r**2 + g**2)**(3/2)" --params '{"M":1,"g":0.3}' --out bardeen.html --open
 ```
 
 ---
