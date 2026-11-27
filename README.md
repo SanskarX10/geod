@@ -89,4 +89,4 @@ Measured against exact closed forms and independent high-precision quadrature:
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+idk about that
