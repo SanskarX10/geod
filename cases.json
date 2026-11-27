@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "schema": {
+    "type": "object",
+    "required": ["cases"],
+    "properties": {
+      "cases": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": ["id", "metric", "params", "interval"],
+          "properties": {
+            "id": {"type": "string", "pattern": "^(S|R|H)-[0-9]{2}$"},
+            "metric": {"type": "string"},
+            "params": {"type": "object"},
+            "impact": {"type": "number"},
+            "interval": {
+              "type": "object",
+              "required": ["parameter", "bounds"],
+              "properties": {
+                "parameter": {"enum": ["b", "Q", "l"]},
+                "bounds": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}
+              },
+              "additionalProperties": false
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "interval": {
+                    "properties": {"parameter": {"const": "b"}}
+                  }
+                }
+              },
+              "else": {"required": ["impact"]}
+            }
+          ],
+          "additionalProperties": false
+        }
+      }
+    }
+  },
+  "cases": [
+    {"id":"S-01","metric":"1 - 2*M/r","params":{"M":1},"impact":0,"interval":{"parameter":"b","bounds":[5.10,5.15]}},
+    {"id":"S-02","metric":"1 - 2*M/r","params":{"M":1},"impact":0,"interval":{"parameter":"b","bounds":[5.19,5.20]}},
+    {"id":"S-03","metric":"1 - 2*M/r","params":{"M":1},"impact":0,"interval":{"parameter":"b","bounds":[5.19616,5.19620]}},
+    {"id":"S-04","metric":"1 - 2*M/r","params":{"M":1},"impact":0,"interval":{"parameter":"b","bounds":[5.1962,5.202]}},
+    {"id":"S-05","metric":"1 - 2*M/r","params":{"M":1},"impact":0,"interval":{"parameter":"b","bounds":[5.202,5.204]}},
+    {"id":"S-06","metric":"1 - 2*M/r","params":{"M":1},"impact":0,"interval":{"parameter":"b","bounds":[5.25,5.30]}},
+    {"id":"S-07","metric":"1 - 2*M/r","params":{"M":1},"impact":0,"interval":{"parameter":"b","bounds":[6,7]}},
+    {"id":"S-08","metric":"1 - 2*M/r","params":{"M":1},"impact":0,"interval":{"parameter":"b","bounds":[20,21]}},
+    {"id":"S-09","metric":"1 - 2*M/r","params":{"M":1},"impact":0,"interval":{"parameter":"b","bounds":[5.196152942321874,5.1961533]}},
+    {"id":"S-10","metric":"1 - 2*M/r","params":{"M":1},"impact":0,"interval":{"parameter":"b","bounds":[5.196152994283398,5.196153254091019]}}, 
+    {"id":"R-01","metric":"1 - 2*M/r + Q**2/r**2","params":{"M":1},"impact":4.9,"interval":{"parameter":"Q","bounds":[0.0,0.2]}},
+    {"id":"R-02","metric":"1 - 2*M/r + Q**2/r**2","params":{"M":1},"impact":4.9,"interval":{"parameter":"Q","bounds":[0.3,0.4]}},
+    {"id":"R-03","metric":"1 - 2*M/r + Q**2/r**2","params":{"M":1},"impact":4.9,"interval":{"parameter":"Q","bounds":[0.5,0.6]}},
+    {"id":"R-04","metric":"1 - 2*M/r + Q**2/r**2","params":{"M":1},"impact":4.9,"interval":{"parameter":"Q","bounds":[0.6,0.7]}},
+    {"id":"H-01","metric":"1 - 2*M*r**2/(r**3 + 2*M*l**2)","params":{"M":1},"impact":5.1,"interval":{"parameter":"l","bounds":[0.2,0.4]}},
+    {"id":"H-02","metric":"1 - 2*M*r**2/(r**3 + 2*M*l**2)","params":{"M":1},"impact":5.1,"interval":{"parameter":"l","bounds":[0.4,0.5]}},
+    {"id":"H-03","metric":"1 - 2*M*r**2/(r**3 + 2*M*l**2)","params":{"M":1},"impact":5.1,"interval":{"parameter":"l","bounds":[0.5,0.6]}},
+    {"id":"H-04","metric":"1 - 2*M*r**2/(r**3 + 2*M*l**2)","params":{"M":1},"impact":5.1,"interval":{"parameter":"l","bounds":[0.6,0.7]}}
+  ]
+}
